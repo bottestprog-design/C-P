@@ -38,7 +38,8 @@ jobs:
           source.write_bytes(data)
 
           doc = fitz.open(source)
-          if doc.page_count < 1:
+          page_count = doc.page_count
+          if page_count < 1:
               raise RuntimeError("Source PDF has no pages")
           toc = []
           page_summaries = []
@@ -52,8 +53,8 @@ jobs:
               # A compact, clickable assistant tag in the outer bottom margin.
               tag = fitz.Rect(max(8, w-118), max(8, h-25), w-7, h-7)
               if tag.width > 30 and tag.height > 10:
-                  page.draw_rect(tag, color=(0.05,0.48,0.45), fill=(0.05,0.48,0.45), width=0.4, overlay=True, radius=2)
-                  page.insert_textbox(fitz.Rect(tag.x0+3,tag.y0+3,tag.x1-3,tag.y1-2), "اسأل ChatGPT", fontsize=7, fontname="helv", color=(1,1,1), align=fitz.TEXT_ALIGN_CENTER, overlay=True)
+                  page.draw_rect(tag, color=(0.05,0.48,0.45), fill=(0.05,0.48,0.45), width=0.4, overlay=True)
+                  page.insert_textbox(fitz.Rect(tag.x0+3,tag.y0+3,tag.x1-3,tag.y1-2), "ChatGPT", fontsize=7, fontname="helv", color=(1,1,1), align=fitz.TEXT_ALIGN_CENTER, overlay=True)
                   prompt = f"ساعدني في فهم محتوى الصفحة رقم {i+1} من ملف الوحدة الثالثة. اشرح أي سؤال أضعه لك خطوة بخطوة، واطلب مني نص السؤال إن لم يكن ظاهراً."
                   page.insert_link({"kind":fitz.LINK_URI,"from":tag,"uri":"https://chatgpt.com/?q="+__import__("urllib.parse").parse.quote(prompt)})
               # One independent sticky-note annotation per page, editable in compatible PDF readers.
@@ -131,7 +132,7 @@ jobs:
           html_doc = template.replace("__PDF_B64__", pdf_b64)
           html_path = out / "الوحدة_الثالثة_التفاعلية_المطورة.html"
           html_path.write_text(html_doc, encoding="utf-8")
-          info = {"source_bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"pages":doc.page_count if 'doc' in locals() else len(page_summaries),"pages_with_extractable_text":sum(x["has_text"] for x in page_summaries),"page_summaries":page_summaries}
+          info = {"source_bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"pages":page_count,"pages_with_extractable_text":sum(x["has_text"] for x in page_summaries),"page_summaries":page_summaries}
           (out/"معلومات_البناء.json").write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding="utf-8")
           with zipfile.ZipFile(out/"حزمة_الوحدة_الثالثة.zip","w",zipfile.ZIP_DEFLATED) as z:
               z.write(enhanced_pdf,enhanced_pdf.name)
