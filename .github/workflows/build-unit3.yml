@@ -1,0 +1,147 @@
+name: Build interactive Unit 3 deliverables
+on:
+  push:
+    branches:
+      - chatgpt-unit3-artifact-build
+    paths:
+      - .github/workflows/build-unit3.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PDF toolkit
+        run: |
+          python -m pip install --upgrade pip
+          pip install pymupdf
+      - name: Download source and build deliverables
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import urllib.request, base64, json, re, html, zipfile, hashlib
+          import fitz
+
+          out = Path("out")
+          out.mkdir(exist_ok=True)
+          source = out / "unit3_source.pdf"
+          url = "https://raw.githubusercontent.com/bottestprog-design/C-P/main/%D8%A7%D9%84%D9%88%D8%AD%D8%AF%D9%87%20%D8%A7%D9%84%D8%AB%D8%A7%D9%84%D8%AB%D8%A9.pdf"
+          req = urllib.request.Request(url, headers={"User-Agent":"Unit3InteractiveBuilder/1.0"})
+          with urllib.request.urlopen(req, timeout=90) as response:
+              data = response.read()
+          if not data.startswith(b"%PDF") or len(data) < 50000:
+              raise RuntimeError("GitHub source download did not return a valid PDF")
+          source.write_bytes(data)
+
+          doc = fitz.open(source)
+          if doc.page_count < 1:
+              raise RuntimeError("Source PDF has no pages")
+          toc = []
+          page_summaries = []
+          for i, page in enumerate(doc):
+              lines = [re.sub(r"\s+", " ", x).strip() for x in page.get_text("text").splitlines() if x.strip()]
+              heading = next((x for x in lines if len(x) > 3), f"صفحة {i+1}")
+              heading = heading[:68]
+              toc.append([1, f"{i+1:02d} - {heading}", i+1])
+              page_summaries.append({"page": i+1, "heading": heading, "has_text": bool(lines)})
+              w, h = page.rect.width, page.rect.height
+              # A compact, clickable assistant tag in the outer bottom margin.
+              tag = fitz.Rect(max(8, w-118), max(8, h-25), w-7, h-7)
+              if tag.width > 30 and tag.height > 10:
+                  page.draw_rect(tag, color=(0.05,0.48,0.45), fill=(0.05,0.48,0.45), width=0.4, overlay=True, radius=2)
+                  page.insert_textbox(fitz.Rect(tag.x0+3,tag.y0+3,tag.x1-3,tag.y1-2), "اسأل ChatGPT", fontsize=7, fontname="helv", color=(1,1,1), align=fitz.TEXT_ALIGN_CENTER, overlay=True)
+                  prompt = f"ساعدني في فهم محتوى الصفحة رقم {i+1} من ملف الوحدة الثالثة. اشرح أي سؤال أضعه لك خطوة بخطوة، واطلب مني نص السؤال إن لم يكن ظاهراً."
+                  page.insert_link({"kind":fitz.LINK_URI,"from":tag,"uri":"https://chatgpt.com/?q="+__import__("urllib.parse").parse.quote(prompt)})
+              # One independent sticky-note annotation per page, editable in compatible PDF readers.
+              note = page.add_text_annot(fitz.Point(18, 18), f"دفتر ملاحظات الصفحة {i+1}\\n\\nاكتب هنا أفكارك أو خطوات الحل أو ملاحظاتك الخاصة بهذا السؤال/الصفحة.", icon="Note")
+              note.set_info(title=f"ملاحظات الوحدة الثالثة - صفحة {i+1}", subject="دفتر ملاحظات مستقل")
+              note.update()
+          doc.set_toc(toc)
+          meta = doc.metadata
+          meta.update({"title":"الوحدة الثالثة - نسخة محسنة للمذاكرة","subject":"نسخة قراءة محسنة مع فهرس وعلامات تنقل وروابط وملاحظات","author":"Study Workspace"})
+          doc.set_metadata(meta)
+          enhanced_pdf = out / "الوحدة_الثالثة_المحسنة.pdf"
+          doc.save(enhanced_pdf, garbage=4, deflate=True)
+          doc.close()
+
+          pdf_b64 = base64.b64encode(data).decode("ascii")
+          template = r'''<!doctype html>
+          <html lang="ar" dir="rtl">
+          <head>
+          <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta name="theme-color" content="#101b20">
+          <title>الوحدة الثالثة | مساحة المذاكرة الذكية</title>
+          <style>
+          :root{--bg:#edf2f1;--panel:#fff;--soft:#f5f8f7;--ink:#193033;--muted:#708487;--line:#dfe9e6;--accent:#087e78;--glow:#cdece6;--shadow:0 18px 60px #244d4512}
+          [data-theme=dark]{--bg:#10191d;--panel:#18262b;--soft:#203137;--ink:#e7f0ed;--muted:#9bb0ae;--line:#31464a;--accent:#55cabb;--glow:#1c4844;--shadow:0 18px 60px #0005;color-scheme:dark}
+          *{box-sizing:border-box}html,body{margin:0;height:100%;font-family:"Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--ink)}button,input,textarea{font:inherit}button{cursor:pointer;color:inherit;border:0}
+          .app{height:100%;display:grid;grid-template-rows:68px 1fr;overflow:hidden}.top{display:flex;align-items:center;gap:12px;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line);z-index:4}.logo{width:40px;height:40px;border-radius:14px;background:linear-gradient(140deg,#0a9b8b,#15534f);display:grid;place-items:center;color:white;font-size:20px;box-shadow:0 8px 22px #087e7835}.brand{font-weight:850;font-size:14px}.brand small{display:block;color:var(--muted);font-size:10px;font-weight:500;margin-top:3px}.topright{margin-right:auto;display:flex;gap:7px;align-items:center}.tool{border:1px solid var(--line);background:var(--soft);padding:9px 12px;border-radius:12px;font-size:11px;font-weight:750;transition:.2s}.tool:hover{border-color:var(--accent);transform:translateY(-2px)}.tool.active,.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+          .layout{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 355px;transition:.32s}.layout.closed{grid-template-columns:minmax(0,1fr) 0}.stage{min-width:0;min-height:0;display:flex;flex-direction:column;padding:16px;gap:11px}.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pagecount{font-size:11px;color:var(--muted);margin-left:auto}.field{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;padding:9px 10px;min-width:0}.pageinput{width:62px;text-align:center}.viewer{flex:1;min-height:0;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:18px;background:linear-gradient(135deg,#d8e3e0,#e7edeb);border-radius:20px;position:relative}.paper{position:relative;background:white;box-shadow:0 18px 48px #233a3430;max-width:100%;animation:arrive .4s cubic-bezier(.2,.8,.2,1)}@keyframes arrive{0%{opacity:.35;transform:translateY(12px) rotateX(1.2deg) scale(.985)}100%{opacity:1;transform:none}}canvas{display:block;max-width:100%;height:auto}.fallback{width:min(100%,850px);height:100%;min-height:450px;border:0;background:white}.side{min-width:0;overflow:hidden;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}.sidehead{padding:17px 18px 12px;display:flex;justify-content:space-between;align-items:center}.sidehead strong{font-size:14px}.sidehead small{display:block;color:var(--muted);font-size:10px;margin-top:4px}.tabs{display:flex;padding:0 13px 12px;gap:5px;border-bottom:1px solid var(--line)}.tab{flex:1;background:var(--soft);border-radius:10px;padding:10px 5px;font-size:10px;font-weight:800;color:var(--muted)}.tab.on{background:var(--glow);color:var(--accent)}.body{overflow:auto;min-height:0;flex:1;padding:14px}.view{display:none;animation:fade .25s}.view.on{display:block}@keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.muted{color:var(--muted);font-size:10px;line-height:1.8}.sectionform{display:flex;gap:6px;margin-bottom:12px}.sectionform input{flex:1;width:50%}.item{display:flex;gap:9px;align-items:center;width:100%;text-align:right;padding:11px;border:1px solid var(--line);background:var(--soft);border-radius:13px;margin:7px 0}.item b{font-size:11px;display:block}.item small{font-size:9px;color:var(--muted)}.item em{margin-right:auto;color:var(--accent);font-size:10px;font-style:normal}.label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:800;margin:12px 0 7px}.label small{font-size:9px;color:var(--muted);font-weight:500}.area{width:100%;min-height:130px;resize:vertical;background:var(--soft);border:1px solid var(--line);border-radius:13px;padding:12px;color:var(--ink);font-size:12px;line-height:1.9}.area.big{min-height:180px}.row{display:flex;gap:7px;margin:8px 0}.row>*{flex:1}.searchresult{padding:10px;border:1px solid var(--line);border-radius:12px;margin:7px 0;font-size:11px;background:var(--soft);cursor:pointer}.bar{height:5px;background:var(--line);border-radius:9px;overflow:hidden;flex:1}.bar span{display:block;height:100%;background:var(--accent);width:0;transition:.2s}.status{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted)}.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,20px);opacity:0;background:#173c39;color:white;padding:11px 15px;border-radius:13px;font-size:11px;transition:.2s;z-index:20;pointer-events:none}.toast.show{opacity:1;transform:translate(-50%,0)}.focus .top,.focus .side{display:none}.focus .layout{grid-template-columns:1fr}.focus .stage{padding:12px 4vw}.focusExit{display:none;position:fixed;top:12px;left:12px;z-index:10}.focus .focusExit{display:block}.empty{padding:16px;border:1px dashed var(--line);color:var(--muted);font-size:11px;text-align:center;border-radius:12px}.danger{color:#bd6258}
+          @media(max-width:850px){.layout{grid-template-columns:1fr}.side{position:fixed;z-index:7;top:68px;bottom:0;right:0;width:min(92vw,370px);box-shadow:0 0 0 100vw #0005}.layout.closed .side{display:none}.tool span{display:none}.stage{padding:9px}.viewer{padding:5px}.top{padding:0 9px}.brand{font-size:12px}.topright{gap:4px}}
+          @media print{.top,.side,.controls,.focusExit{display:none!important}.app{display:block;height:auto}.layout{display:block}.stage{padding:0}.viewer{background:white;overflow:visible;padding:0}.paper{box-shadow:none;page-break-after:always}}
+          </style>
+          </head>
+          <body><div class="app" id="app">
+          <header class="top"><div class="logo">✦</div><div class="brand">مساحة مذاكرة الوحدة الثالثة<small>قارئ PDF ذكي · تفاعلي · خاص بك</small></div><div class="topright">
+          <button class="tool" id="sideBtn">☷ <span>اللوحة الجانبية</span></button><button class="tool" id="focusBtn">◉ <span>التركيز</span></button><button class="tool" id="themeBtn">☾ <span>المظهر</span></button><button class="tool" id="downloadPdf">↓ <span>PDF</span></button><button class="tool" id="exportNotes">⇩ <span>تصدير الملاحظات</span></button></div></header>
+          <button class="tool focusExit" id="exitFocus">إنهاء التركيز</button>
+          <div class="layout" id="layout"><main class="stage">
+          <div class="controls"><button class="tool" id="prev">السابق ←</button><button class="tool" id="next">→ التالي</button><span class="muted">الصفحة</span><input class="field pageinput" type="number" min="1" id="pageNo" value="1"><span class="pagecount" id="counter">تحميل الملف...</span><button class="tool" id="zoomOut">−</button><button class="tool" id="zoomIn">+</button><button class="tool" id="fit">ملاءمة</button><button class="tool" id="print">طباعة</button></div>
+          <div class="status"><span id="statusText">يتم تجهيز الملف الأصلي...</span><div class="bar"><span id="progress"></span></div><span id="progressLabel">0%</span></div>
+          <div class="viewer" id="viewer"><div class="paper" id="paper"><canvas id="pageCanvas"></canvas></div></div></main>
+          <aside class="side" id="side"><div class="sidehead"><div><strong id="sideTitle">فهرس وملاحظات</strong><small id="sideSub">تنقل سريع ومكان خاص لأفكارك</small></div><button class="tool" id="hideSide">×</button></div><nav class="tabs"><button class="tab on" data-tab="index">الفهرس</button><button class="tab" data-tab="notes">النوته</button><button class="tab" data-tab="ai">ChatGPT</button></nav><div class="body">
+          <section class="view on" id="v-index"><input class="field" id="search" style="width:100%" placeholder="ابحث داخل صفحات الوحدة..."><div id="searchResults"></div><div class="sectionform" style="margin-top:14px"><input class="field" id="sectionName" placeholder="اسم القسم الجديد"><button class="tool primary" id="addSection">إضافة</button></div><div class="label">أقسامك <small>احفظ رابطاً لصفحة محددة</small></div><div id="sections"></div><div class="label">الصفحات <small>تنقل مباشر</small></div><div id="pageList"></div></section>
+          <section class="view" id="v-notes"><div class="label">ملاحظة الصفحة الحالية <small id="notePage">1</small></div><textarea class="area" id="pageNote" placeholder="أفكار عامة مرتبطة بهذه الصفحة..."></textarea><div class="label">دفاتر الأسئلة <small>عدة دفاتر مستقلة لكل صفحة</small></div><div class="row"><input class="field" id="questionTitle" placeholder="مثلاً: السؤال الأول"><button class="tool primary" id="newQuestion">+ دفتر سؤال</button></div><div id="questionList"></div><div class="label">محتوى الدفتر المحدد <small id="selectedQuestion">لا يوجد دفتر محدد</small></div><textarea class="area big" id="questionNote" placeholder="اكتب خطوات الحل، الأفكار، القوانين، والأخطاء التي تريد تجنبها..."></textarea><div class="status" id="noteStatus">يحفظ محلياً تلقائياً على هذا الجهاز</div><div class="row"><button class="tool" id="copyNote">نسخ</button><button class="tool" id="clearQuestion">مسح الدفتر المحدد</button></div></section>
+          <section class="view" id="v-ai"><p class="muted">استخرجنا نص الصفحة الحالية تلقائياً من ملف PDF متى كان النص قابلاً للاستخراج. عدّل السؤال أو أضف توضيحك قبل الإرسال.</p><div class="label">السؤال المستخرج / نصك <small id="aiPage">صفحة 1</small></div><textarea class="area big" id="aiText" placeholder="سيظهر هنا نص الصفحة..."></textarea><div class="label">نوع المساعدة</div><select class="field" id="aiMode" style="width:100%"><option value="شرح كامل خطوة بخطوة">شرح كامل خطوة بخطوة</option><option value="حل السؤال مع توضيح جميع الخطوات">حل السؤال وتوضيح الخطوات</option><option value="تبسيط الفكرة بمثال مشابه">تبسيط الفكرة بمثال مشابه</option><option value="مراجعة إجابتي واكتشاف الأخطاء">مراجعة إجابتي واكتشاف الأخطاء</option><option value="تلخيص أهم الأفكار والقوانين">تلخيص أهم الأفكار والقوانين</option></select><div class="row"><button class="tool primary" id="ask">فتح ChatGPT ↗</button><button class="tool" id="copyAi">نسخ النص</button></div><p class="muted">يفتح ChatGPT في نافذة منفصلة ويضمّن نص الصفحة في الرسالة. لا يتم إرسال بياناتك من هذا الملف تلقائياً.</p></section>
+          </div></aside></div></div><div class="toast" id="toast"></div>
+          <script>
+          const PDF_B64="__PDF_B64__";const KEY="unit3-smart-study-v2";const $=s=>document.querySelector(s);
+          const state={theme:"light",page:1,zoom:1,sections:[{id:"start",name:"بداية الوحدة",page:1}],pageNotes:{},questions:{},activeQuestion:null};
+          try{Object.assign(state,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){}
+          let pdf=null,pdfjs=null,pageText={},rendering=false;
+          function save(){try{localStorage.setItem(KEY,JSON.stringify(state));$("#noteStatus").textContent="تم الحفظ تلقائياً ✓"}catch(e){$("#noteStatus").textContent="تعذر الحفظ - صدّر ملاحظاتك"}}
+          function toast(s){let x=$("#toast");x.textContent=s;x.classList.add("show");setTimeout(()=>x.classList.remove("show"),2200)}
+          function tab(t){document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t));let names={index:"فهرس الوحدة",notes:"دفتر ملاحظاتك",ai:"مساعد فهم الأسئلة"};$("#sideTitle").textContent=names[t]}
+          function side(open){$("#layout").classList.toggle("closed",!open)}
+          function noteKey(){return String(state.page)}
+          function renderQuestions(){let list=$("#questionList");list.innerHTML="";let arr=state.questions[noteKey()]||[];if(!arr.length){list.innerHTML='<div class="empty">أنشئ أول دفتر سؤال في هذه الصفحة. يمكنك إنشاء عدة دفاتر بأسماء مختلفة.</div>';$("#questionNote").value="";$("#selectedQuestion").textContent="لا يوجد دفتر محدد";return}arr.forEach(q=>{let b=document.createElement("button");b.className="item";b.innerHTML="<span>✎</span><span><b></b><small>دفتر مستقل · صفحة "+state.page+"</small></span><em>فتح</em>";b.querySelector("b").textContent=q.title;b.onclick=()=>{state.activeQuestion=q.id;renderQuestions()};if(state.activeQuestion===q.id){b.style.borderColor="var(--accent)";b.style.background="var(--glow)";$("#questionNote").value=q.body||"";$("#selectedQuestion").textContent=q.title}else b.style.opacity=".82";list.appendChild(b)})}
+          async function render(){if(!pdf)return;state.page=Math.max(1,Math.min(pdf.numPages,state.page));$("#pageNo").value=state.page;$("#counter").textContent="من "+pdf.numPages+" صفحة";$("#notePage").textContent="صفحة "+state.page;$("#aiPage").textContent="صفحة "+state.page;$("#progress").style.width=(state.page/pdf.numPages*100)+"%";$("#progressLabel").textContent=Math.round(state.page/pdf.numPages*100)+"%";$("#pageCanvas").style.opacity="0.35";$("#paper").style.animation="none";void $("#paper").offsetWidth;$("#paper").style.animation="arrive .4s cubic-bezier(.2,.8,.2,1)";try{if(pdfjs){let p=await pdf.getPage(state.page);let base=p.getViewport({scale:1});let available=Math.max(320,$("#viewer").clientWidth-45);let scale=(available/base.width)*state.zoom;let vp=p.getViewport({scale});let canvas=$("#pageCanvas");let ctx=canvas.getContext("2d");let dpr=Math.min(2,window.devicePixelRatio||1);canvas.width=Math.floor(vp.width*dpr);canvas.height=Math.floor(vp.height*dpr);canvas.style.width=vp.width+"px";canvas.style.height=vp.height+"px";await p.render({canvasContext:ctx,viewport:vp,transform:dpr!==1?[dpr,0,0,dpr,0,0]:null}).promise;let t=await p.getTextContent();pageText[state.page]=t.items.map(x=>x.str).join(" ");$("#statusText").textContent="الملف الأصلي جاهز · النص قابل للبحث";}else{throw Error("pdfjs")}}catch(e){$("#paper").innerHTML='<embed class="fallback" type="application/pdf" src="data:application/pdf;base64,'+PDF_B64+'#page='+state.page+'&zoom=page-width">';$("#statusText").textContent="عارض PDF المدمج في المتصفح";}$("#pageCanvas").style.opacity="1";$("#pageList").innerHTML="";let frag=document.createDocumentFragment();for(let i=1;i<=pdf.numPages;i++){let b=document.createElement("button");b.className="item";b.innerHTML="<b>صفحة "+i+"</b><em>انتقال ←</em>";b.onclick=()=>go(i);frag.appendChild(b)}$("#pageList").appendChild(frag);$("#pageNote").value=state.pageNotes[state.page]||"";renderQuestions();$("#aiText").value=pageText[state.page]||"";save()}
+          function go(n){if(!pdf)return;state.page=Math.max(1,Math.min(pdf.numPages,Number(n)||1));state.activeQuestion=null;render()}
+          function renderSections(){let el=$("#sections");el.innerHTML="";state.sections.forEach(s=>{let b=document.createElement("button");b.className="item";b.innerHTML="<span>▤</span><span><b></b><small>قسم مخصص</small></span><em>ص "+s.page+"</em>";b.querySelector("b").textContent=s.name;b.onclick=()=>go(s.page);el.appendChild(b)})}
+          $("#prev").onclick=()=>go(state.page-1);$("#next").onclick=()=>go(state.page+1);$("#pageNo").onchange=e=>go(e.target.value);$("#sideBtn").onclick=()=>side($("#layout").classList.contains("closed"));$("#hideSide").onclick=()=>side(false);$("#focusBtn").onclick=()=>document.body.classList.toggle("focus");$("#exitFocus").onclick=()=>document.body.classList.remove("focus");$("#themeBtn").onclick=()=>{state.theme=state.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=state.theme;save()};$("#zoomIn").onclick=()=>{state.zoom=Math.min(2.3,state.zoom+.15);render()};$("#zoomOut").onclick=()=>{state.zoom=Math.max(.55,state.zoom-.15);render()};$("#fit").onclick=()=>{state.zoom=1;render()};$("#print").onclick=()=>window.print();
+          $("#addSection").onclick=()=>{let n=$("#sectionName").value.trim();if(!n)return toast("اكتب اسم القسم أولاً");state.sections.push({id:Date.now(),name:n,page:state.page});$("#sectionName").value="";renderSections();save();toast("تم إنشاء القسم")};
+          $("#pageNote").oninput=e=>{state.pageNotes[state.page]=e.target.value;save()};
+          $("#newQuestion").onclick=()=>{let title=$("#questionTitle").value.trim()||("سؤال "+((state.questions[state.page]||[]).length+1));let q={id:String(Date.now()),title,body:""};(state.questions[state.page]||= []).push(q);state.activeQuestion=q.id;$("#questionTitle").value="";renderQuestions();save();};
+          $("#questionNote").oninput=e=>{let q=(state.questions[state.page]||[]).find(x=>x.id===state.activeQuestion);if(q){q.body=e.target.value;save()}};
+          $("#clearQuestion").onclick=()=>{let arr=state.questions[state.page]||[];let i=arr.findIndex(x=>x.id===state.activeQuestion);if(i>=0&&confirm("هل تريد حذف دفتر السؤال؟")){arr.splice(i,1);state.activeQuestion=null;renderQuestions();save()}};
+          $("#copyNote").onclick=()=>{let q=(state.questions[state.page]||[]).find(x=>x.id===state.activeQuestion);navigator.clipboard?.writeText(q?.body||$("#pageNote").value).then(()=>toast("تم النسخ")).catch(()=>toast("حدد النص وانسخه"))};
+          $("#ask").onclick=()=>{let q=$("#aiText").value.trim();if(!q)return toast("لم يظهر نص قابل للاستخراج. الصق السؤال أو اكتبه هنا.");let prompt="أنا أذاكر الوحدة الثالثة. أريد "+$("#aiMode").value+".\\nرقم الصفحة: "+state.page+"\\n\\nنص الصفحة / السؤال:\\n"+q+"\\n\\nاشرح باللغة العربية بوضوح، خطوة بخطوة، واذكر الفكرة والقوانين أو المصطلحات المهمة. لا تفترض بيانات غير موجودة، ونبهني إذا كان السؤال غير مكتمل.";window.open("https://chatgpt.com/?q="+encodeURIComponent(prompt),"_blank","noopener");};
+          $("#copyAi").onclick=()=>navigator.clipboard?.writeText($("#aiText").value).then(()=>toast("تم نسخ النص"));$("#search").oninput=()=>{let q=$("#search").value.trim().toLowerCase(),box=$("#searchResults");box.innerHTML="";if(!q)return;let hits=[];for(let [p,t] of Object.entries(pageText))if(t.toLowerCase().includes(q))hits.push(Number(p));hits.forEach(p=>{let b=document.createElement("button");b.className="searchresult";b.textContent="وجدت تطابقاً في الصفحة "+p;b.onclick=()=>go(p);box.appendChild(b)});if(!hits.length)box.innerHTML='<div class="muted">لم يظهر تطابق في الصفحات التي تم تحميل نصها بعد. انتقل إلى الصفحات أولاً ليتم فهرستها.</div>'};
+          $("#exportNotes").onclick=()=>{let blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="دفاتر-الوحدة-الثالثة.json";a.click();URL.revokeObjectURL(a.href)};
+          $("#downloadPdf").onclick=()=>{let bytes=Uint8Array.from(atob(PDF_B64),c=>c.charCodeAt(0));let blob=new Blob([bytes],{type:"application/pdf"});let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="الوحدة_الثالثة_الأصلية.pdf";a.click();URL.revokeObjectURL(a.href)};
+          document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+          window.addEventListener("resize",()=>{if(pdf)render()});
+          async function init(){try{let bytes=Uint8Array.from(atob(PDF_B64),c=>c.charCodeAt(0));try{pdfjs=await import("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs");pdfjs.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";pdf=await pdfjs.getDocument({data:bytes}).promise;}catch(e){pdf=null;}if(pdf){$("#statusText").textContent="تم تحميل نسخة الوحدة المضمنة بالكامل";await render()}else{$("#paper").innerHTML='<embed class="fallback" type="application/pdf" src="data:application/pdf;base64,'+PDF_B64+'#page=1">';$("#counter").textContent="ملف PDF مضمّن";$("#statusText").textContent="يعرض المتصفح نسخة PDF المضمنة";$("#pageNo").value=1;}document.documentElement.dataset.theme=state.theme||"light";renderSections();side(true)}catch(e){$("#statusText").textContent="تعذر فتح ملف الوحدة: "+e.message}}
+          init();
+          </script></body></html>'''
+          html_doc = template.replace("__PDF_B64__", pdf_b64)
+          html_path = out / "الوحدة_الثالثة_التفاعلية_المطورة.html"
+          html_path.write_text(html_doc, encoding="utf-8")
+          info = {"source_bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"pages":doc.page_count if 'doc' in locals() else len(page_summaries),"pages_with_extractable_text":sum(x["has_text"] for x in page_summaries),"page_summaries":page_summaries}
+          (out/"معلومات_البناء.json").write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding="utf-8")
+          with zipfile.ZipFile(out/"حزمة_الوحدة_الثالثة.zip","w",zipfile.ZIP_DEFLATED) as z:
+              z.write(enhanced_pdf,enhanced_pdf.name)
+              z.write(html_path,html_path.name)
+              z.write(out/"معلومات_البناء.json","معلومات_البناء.json")
+          print(json.dumps(info,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unit3-study-deliverables
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
